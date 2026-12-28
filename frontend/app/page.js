@@ -1074,7 +1074,7 @@ export default function HomePage() {
         <div className="panel">
           <div className="job-top">
             <div>
-              <h3 style={{ margin: "0 0 4px" }}>Live Job Search (Adzuna API)</h3>
+              <h3 style={{ margin: "0 0 4px" }}>Live Job Search (Adzuna)</h3>
               <p className="subtitle" style={{ margin: 0 }}>
                 Optional external search proxied through the local backend. Results are fetched live and
                 are not stored; nothing is added to the 3 local DBs.
@@ -1187,13 +1187,7 @@ export default function HomePage() {
                     </a>
                   )}
                 </div>
-              ))}
-              <div className="warning-box">
-                <strong>Want these stored?</strong> Run{" "}
-                <code>python scripts/ingest_adzuna.py --country {liveCountry} --what "software engineer" --pages 3</code>{" "}
-                to index live postings into the 3 local DBs, then re-run matching in Tab 1. Imported jobs use
-                the ADZ_ prefix.
-              </div>
+                ))}
             </>
           )}
         </div>
