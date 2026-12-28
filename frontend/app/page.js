@@ -11,6 +11,28 @@ const WORK_AUTH_OPTIONS = [
   "India Work Authorization",
 ];
 
+const ADZUNA_COUNTRIES = [
+  ["in", "India"],
+  ["us", "United States"],
+  ["gb", "United Kingdom"],
+  ["de", "Germany"],
+  ["fr", "France"],
+  ["ca", "Canada"],
+  ["au", "Australia"],
+  ["nl", "Netherlands"],
+  ["sg", "Singapore"],
+  ["es", "Spain"],
+  ["it", "Italy"],
+  ["ch", "Switzerland"],
+  ["at", "Austria"],
+  ["be", "Belgium"],
+  ["br", "Brazil"],
+  ["mx", "Mexico"],
+  ["nz", "New Zealand"],
+  ["pl", "Poland"],
+  ["za", "South Africa"],
+];
+
 const SAMPLE_RESUMES = {
   synonym_swe: `Priya Nair
 Senior Distributed Systems Engineer | Seattle, WA | US Citizen / Green Card
@@ -101,6 +123,14 @@ export default function HomePage() {
   const [skillToAdd, setSkillToAdd] = useState("");
   const [profileSaving, setProfileSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
+
+  const [liveWhat, setLiveWhat] = useState("");
+  const [liveWhere, setLiveWhere] = useState("");
+  const [liveCountry, setLiveCountry] = useState("in");
+  const [liveResultsPerPage, setLiveResultsPerPage] = useState(20);
+  const [liveResult, setLiveResult] = useState(null);
+  const [liveLoading, setLiveLoading] = useState(false);
+  const [liveError, setLiveError] = useState("");
 
   const skillNames = useMemo(() => {
     const map = {};
@@ -338,6 +368,33 @@ export default function HomePage() {
     URL.revokeObjectURL(url);
   }
 
+  async function handleLiveSearch() {
+    const what = liveWhat.trim();
+    if (!what) return;
+    setLiveLoading(true);
+    setLiveError("");
+    setLiveResult(null);
+    try {
+      const params = new URLSearchParams({
+        what,
+        country: liveCountry,
+        results_per_page: String(liveResultsPerPage),
+      });
+      const where = liveWhere.trim();
+      if (where) params.set("where", where);
+      const res = await fetch(`${API_BASE}/jobs/live?${params.toString()}`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error(body?.detail || `HTTP ${res.status}`);
+      }
+      setLiveResult(await res.json());
+    } catch (e) {
+      setLiveError(e.message);
+    } finally {
+      setLiveLoading(false);
+    }
+  }
+
   const counts = stats?.counts || {};
   const busy = loading || profileSaving;
 
@@ -419,6 +476,9 @@ export default function HomePage() {
         </button>
         <button className={`tab-btn ${tab === "graph" ? "active" : ""}`} onClick={() => setTab("graph")}>
           3. Skill Knowledge Graph
+        </button>
+        <button className={`tab-btn ${tab === "live" ? "active" : ""}`} onClick={() => setTab("live")}>
+          4. Live Jobs (Adzuna API)
         </button>
       </div>
 
@@ -1006,6 +1066,135 @@ export default function HomePage() {
                 </div>
               </div>
             </div>
+          )}
+        </div>
+      )}
+
+      {tab === "live" && (
+        <div className="panel">
+          <div className="job-top">
+            <div>
+              <h3 style={{ margin: "0 0 4px" }}>Live Job Search (Adzuna API)</h3>
+              <p className="subtitle" style={{ margin: 0 }}>
+                Optional external search proxied through the local backend. Results are fetched live and
+                are not stored; nothing is added to the 3 local DBs.
+              </p>
+            </div>
+            <span className="badge badge-warn">external API • not persisted</span>
+          </div>
+
+          <div className="controls-grid" style={{ marginTop: 14 }}>
+            <div className="control-item">
+              <label htmlFor="live-what">Keywords</label>
+              <input
+                id="live-what"
+                type="text"
+                value={liveWhat}
+                placeholder='e.g. "software engineer"'
+                onChange={(e) => setLiveWhat(e.target.value)}
+              />
+            </div>
+            <div className="control-item">
+              <label htmlFor="live-where">Location (optional)</label>
+              <input
+                id="live-where"
+                type="text"
+                value={liveWhere}
+                placeholder="e.g. bengaluru"
+                onChange={(e) => setLiveWhere(e.target.value)}
+              />
+            </div>
+            <div className="control-item">
+              <label htmlFor="live-country">Country</label>
+              <select
+                id="live-country"
+                value={liveCountry}
+                onChange={(e) => setLiveCountry(e.target.value)}
+              >
+                {ADZUNA_COUNTRIES.map(([code, name]) => (
+                  <option key={code} value={code}>
+                    {name} ({code})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="control-item">
+              <label htmlFor="live-rpp">Results per page</label>
+              <select
+                id="live-rpp"
+                value={liveResultsPerPage}
+                onChange={(e) => setLiveResultsPerPage(Number(e.target.value))}
+              >
+                <option value={10}>10</option>
+                <option value={20}>20</option>
+                <option value={50}>50</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="btn-row">
+            <button
+              className="btn btn-primary"
+              onClick={handleLiveSearch}
+              disabled={!liveWhat.trim() || liveLoading}
+            >
+              {liveLoading ? "Searching Adzuna..." : "Search Live Jobs"}
+            </button>
+          </div>
+
+          {liveLoading && (
+            <div className="status-box" role="status" aria-live="polite">
+              <span className="spinner" aria-hidden="true" />
+              <span>Querying the Adzuna Jobs API through the local proxy...</span>
+            </div>
+          )}
+
+          {liveError && (
+            <div className="error-box" role="alert">
+              <span>Live search failed: {liveError}</span>
+            </div>
+          )}
+
+          {liveResult && (
+            <>
+              <div className="results-heading">
+                <h3 style={{ margin: 0 }}>Live Results ({liveResult.jobs.length})</h3>
+                <span className="badge badge-info">
+                  Adzuna reports {(liveResult.count || 0).toLocaleString()} total postings for this search
+                </span>
+              </div>
+              {liveResult.jobs.length === 0 && (
+                <p className="subtitle">No postings matched. Try broader keywords or another country.</p>
+              )}
+              {liveResult.jobs.map((j, i) => (
+                <div className="job-card" key={i}>
+                  <div className="job-top">
+                    <div>
+                      <div style={{ fontSize: "1.02rem", fontWeight: 700 }}>{j.title}</div>
+                      <div style={{ fontSize: "0.84rem", color: "#475569" }}>
+                        {j.company || "Unknown company"} • {j.location || "Location not specified"}
+                      </div>
+                    </div>
+                    {j.salary_min != null && j.salary_max != null && (
+                      <span className="badge badge-ok">
+                        Salary: {j.salary_min.toLocaleString()} – {j.salary_max.toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+                  {j.url && (
+                    <a className="live-job-link" href={j.url} target="_blank" rel="noreferrer">
+                      View posting on Adzuna →
+                    </a>
+                  )}
+                </div>
+              ))}
+              <div className="warning-box">
+                <strong>Want these stored?</strong> Run{" "}
+                <code>python scripts/ingest_adzuna.py --country {liveCountry} --what "software engineer" --pages 3</code>{" "}
+                to index live postings into the 3 local DBs, then re-run matching in Tab 1. Imported jobs use
+                the ADZ_ prefix.
+              </div>
+            </>
           )}
         </div>
       )}
