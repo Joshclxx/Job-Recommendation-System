@@ -297,5 +297,9 @@ def run_all_tests() -> None:
     print("\nALL 100% LOCAL PLATFORM TESTS PASSED!")
 
 
+def test_end_to_end() -> None:
+    run_all_tests()
+
+
 if __name__ == "__main__":
     run_all_tests()
