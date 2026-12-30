@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from src.adzuna import normalize_adzuna_result
 from src.config import Settings, settings
 from src.manual_parser import ManualRecruitmentParser, extract_text_from_file
 from src.rules_engine import DeterministicRulesEngine
@@ -157,6 +158,96 @@ class ColdStartPlatformPipeline:
             domain_filter=domain_filter,
             weight_overrides=weight_overrides,
         )
+
+    def resolve_required_resume(self, candidate_id: Optional[str] = None) -> Dict[str, Any]:
+        """Verify that a resume exists before fetching live jobs; raise if missing."""
+        if candidate_id:
+            resume = self.store.get_resume(candidate_id)
+            if not resume:
+                raise KeyError(
+                    f"Resume not found for candidate_id={candidate_id}. Please upload a resume first."
+                )
+            return resume
+        recent = self.store.list_resumes(limit=1)
+        if not recent:
+            raise ValueError(
+                "No uploaded resume found. Please upload or paste your resume before fetching live jobs."
+            )
+        resume = self.store.get_resume(recent[0]["candidate_id"])
+        if not resume:
+            raise ValueError(
+                "No uploaded resume found. Please upload or paste your resume before fetching live jobs."
+            )
+        return resume
+
+    def ingest_and_match_adzuna_jobs(
+        self,
+        raw_results: List[Dict[str, Any]],
+        country: str = "in",
+        adzuna_total_count: int = 0,
+        candidate_id: Optional[str] = None,
+        top_k: int = 15,
+        include_ineligible: bool = True,
+        domain_filter: Optional[str] = None,
+        weight_overrides: Optional[Dict[str, float]] = None,
+    ) -> Dict[str, Any]:
+        """Persist Adzuna postings across all 3 local DBs and match against the uploaded resume."""
+        resume = self.resolve_required_resume(candidate_id)
+        resolved_cid = resume["candidate_id"]
+
+        before_counts = self.store.get_counts()
+        normalized_jobs: List[Dict[str, Any]] = []
+        fetched_jobs: List[Dict[str, Any]] = []
+        for r in raw_results:
+            job = normalize_adzuna_result(
+                r, country=country, skill_graph=self.skill_graph, parser=self.parser
+            )
+            normalized_jobs.append(job)
+            fetched_jobs.append(
+                {
+                    "job_id": job["job_id"],
+                    "title": job["title"],
+                    "company": job["company"],
+                    "location": job["location"],
+                    "url": r.get("redirect_url"),
+                    "salary_min": r.get("salary_min"),
+                    "salary_max": r.get("salary_max"),
+                }
+            )
+
+        ingested_count = 0
+        if normalized_jobs:
+            ingested_count = self.store.bulk_ingest_jobs(
+                normalized_jobs, rebuild_vectors=True, persist_vectors=True
+            )
+        after_counts = self.store.get_counts()
+        new_jobs_added = max(
+            0, after_counts["jobs_structured"] - before_counts["jobs_structured"]
+        )
+
+        match_response = self.recommend_for_existing_candidate(
+            candidate_id=resolved_cid,
+            top_k=top_k,
+            include_ineligible=include_ineligible,
+            domain_filter=domain_filter,
+            weight_overrides=weight_overrides,
+        )
+
+        return {
+            "candidate_id": resolved_cid,
+            "fetched_count": len(raw_results),
+            "ingested_count": ingested_count,
+            "new_jobs_added": new_jobs_added,
+            "adzuna_total_count": adzuna_total_count,
+            "stored_jobs_in_3dbs": {
+                "structured_db": f"sqlite:jobs (total={after_counts['jobs_structured']}, edges={after_counts['job_skill_edges']})",
+                "tokens_db": f"sqlite_fts5:jobs_fts (total={after_counts['jobs_fts_tokens']})",
+                "embeddings_db": f"{self.store.job_vector_mode}:jobs (total={after_counts['jobs_embeddings']})",
+            },
+            "counts": after_counts,
+            "fetched_jobs": fetched_jobs,
+            "match_response": to_dict(match_response),
+        }
 
     def recommend_with_profile_edits(
         self,

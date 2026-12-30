@@ -9,12 +9,16 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
+from src.adzuna import fetch_adzuna_jobs
 from src.pipeline import ColdStartPlatformPipeline
-from src.schemas import ProfileEditRequest, RawTextResumeRequest, to_dict
+from src.schemas import (
+    AdzunaFetchAndMatchRequest,
+    ProfileEditRequest,
+    RawTextResumeRequest,
+    to_dict,
+)
 
 load_dotenv()
-
-ADZUNA_LIVE_URL = "https://api.adzuna.com/v1/api/jobs/{country}/search/{page}"
 
 app = FastAPI(
     title="Local 1.3M-Ready Recruitment AI Engine (Zero Cloud / Zero LLM APIs)",
@@ -209,12 +213,18 @@ def get_skill_node(skill_id: str) -> Dict[str, Any]:
     return info
 
 
-@app.get("/jobs/live")
-def live_jobs(
-    what: str = Query(..., min_length=1),
-    where: str = Query(default=""),
-    country: str = Query(default="in"),
-    results_per_page: int = Query(default=20, ge=1, le=50),
+def _require_resume_before_fetch(candidate_id: Optional[str]) -> Dict[str, Any]:
+    """Verify an uploaded resume exists before calling Adzuna."""
+    try:
+        return get_pipeline().resolve_required_resume(candidate_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def _fetch_adzuna_or_http_error(
+    what: str, where: str, country: str, results_per_page: int
 ) -> Dict[str, Any]:
     app_id = os.getenv("ADZUNA_APP_ID", "")
     app_key = os.getenv("ADZUNA_APP_KEY", "")
@@ -224,25 +234,36 @@ def live_jobs(
             detail="Adzuna keys not configured: set ADZUNA_APP_ID and ADZUNA_APP_KEY in .env",
         )
     try:
-        resp = requests.get(
-            ADZUNA_LIVE_URL.format(country=country, page=1),
-            params={
-                "app_id": app_id,
-                "app_key": app_key,
-                "what": what,
-                "where": where,
-                "results_per_page": results_per_page,
-                "content-type": "application/json",
-            },
+        return fetch_adzuna_jobs(
+            app_id=app_id,
+            app_key=app_key,
+            what=what,
+            where=where,
+            country=country,
+            results_per_page=results_per_page,
+            page=1,
             timeout=15,
         )
-        resp.raise_for_status()
     except requests.HTTPError as exc:
         status = exc.response.status_code if exc.response is not None else 0
         raise HTTPException(status_code=502, detail=f"Adzuna API error {status}: check keys or quota")
     except requests.RequestException:
         raise HTTPException(status_code=502, detail="Adzuna API unreachable")
-    data = resp.json()
+
+
+@app.get("/jobs/live")
+def live_jobs(
+    what: str = Query(..., min_length=1),
+    where: str = Query(default=""),
+    country: str = Query(default="in"),
+    results_per_page: int = Query(default=20, ge=1, le=50),
+    candidate_id: Optional[str] = Query(default=None),
+) -> Dict[str, Any]:
+    """Fetch live Adzuna postings after confirming an uploaded resume exists."""
+    _require_resume_before_fetch(candidate_id)
+    data = _fetch_adzuna_or_http_error(
+        what=what, where=where, country=country, results_per_page=results_per_page
+    )
     return {
         "count": data.get("count", 0),
         "jobs": [
@@ -257,3 +278,39 @@ def live_jobs(
             for r in data.get("results", [])
         ],
     }
+
+
+@app.post("/jobs/live/fetch-and-match")
+def fetch_and_match_live_jobs(req: AdzunaFetchAndMatchRequest) -> Dict[str, Any]:
+    """Verify resume exists -> fetch Adzuna jobs -> split/save into 3 local DBs -> match resume."""
+    if not req.what.strip():
+        raise HTTPException(status_code=400, detail="Search keywords cannot be empty.")
+
+    resume = _require_resume_before_fetch(req.candidate_id)
+    data = _fetch_adzuna_or_http_error(
+        what=req.what.strip(),
+        where=req.where.strip(),
+        country=req.country,
+        results_per_page=req.results_per_page,
+    )
+    overrides = {
+        k: v
+        for k, v in {
+            "w_e": req.w_e,
+            "w_s": req.w_s,
+            "w_x": req.w_x,
+            "w_t": req.w_t,
+            "w_p": req.w_p,
+        }.items()
+        if v is not None
+    }
+    return get_pipeline().ingest_and_match_adzuna_jobs(
+        raw_results=data.get("results", []),
+        country=req.country,
+        adzuna_total_count=int(data.get("count", 0)),
+        candidate_id=resume["candidate_id"],
+        top_k=max(1, min(req.top_k, 100)),
+        include_ineligible=req.include_ineligible,
+        domain_filter=req.domain_filter if req.domain_filter and req.domain_filter != "all" else None,
+        weight_overrides=overrides or None,
+    )
