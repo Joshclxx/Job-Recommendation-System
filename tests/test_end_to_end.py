@@ -1,11 +1,10 @@
 """End-to-end automated tests for the 100% local 1.3M-ready platform (no Groq / no cloud).
 
 The suite is hermetic: it uses a temporary SQLite + FAISS store, so it passes whether or not
-the developer has already ingested the real Kaggle LinkedIn dataset into `artifacts/`.
+the developer has already ingested additional jobs into `artifacts/`.
 """
 from __future__ import annotations
 
-import csv
 import io
 import sys
 import tempfile
@@ -18,7 +17,6 @@ import docx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 import api.main as api_main  # noqa: E402
-from scripts.ingest_kaggle_linkedin import ingest_kaggle_directory  # noqa: E402
 from src.config import Settings  # noqa: E402
 from src.pipeline import ColdStartPlatformPipeline  # noqa: E402
 
@@ -260,36 +258,6 @@ def run_all_tests() -> None:
             f"   OK: Profile edits persisted in all 3 resume DBs and re-matched "
             f"({len(edited['matches'])} jobs, {edited['latency_ms']['total_ms']} ms)"
         )
-
-        print("5. Testing streaming Kaggle 3-CSV importer (postings + skills + summary)...")
-        k_dir = tmp_path / "kaggle"
-        k_dir.mkdir()
-        with open(k_dir / "linkedin_job_postings.csv", "w", newline="", encoding="utf-8") as f:
-            w = csv.writer(f)
-            w.writerow(["job_link", "job_title", "company", "job_location", "job_level", "job_type"])
-            w.writerow(["https://linkedin.com/jobs/view/1001", "Senior Backend Engineer", "Acme Cloud", "Seattle, WA", "Mid-Senior level", "Remote"])
-            w.writerow(["https://linkedin.com/jobs/view/1002", "ICU Registered Nurse", "City Health", "Boston, MA", "Associate", "Onsite"])
-        with open(k_dir / "job_skills.csv", "w", newline="", encoding="utf-8") as f:
-            w = csv.writer(f)
-            w.writerow(["job_link", "job_skills"])
-            w.writerow(["https://linkedin.com/jobs/view/1001", "Golang, Apache Kafka, Kubernetes, Amazon Web Services"])
-            w.writerow(["https://linkedin.com/jobs/view/1002", "ICU Nursing, Patient Care, ACLS"])
-        with open(k_dir / "job_summary.csv", "w", newline="", encoding="utf-8") as f:
-            w = csv.writer(f)
-            w.writerow(["job_link", "job_summary"])
-            w.writerow(["https://linkedin.com/jobs/view/1001", "Minimum 5+ years experience building distributed Go and Kafka services."])
-            w.writerow(["https://linkedin.com/jobs/view/1002", "Mandatory Active RN License required. 2+ years ICU experience."])
-
-        test_cfg = Settings(
-            data_dir=ROOT / "data",
-            artifacts_dir=tmp_path / "artifacts_kaggle",
-            db_path=tmp_path / "artifacts_kaggle" / "kaggle_test.sqlite",
-            faiss_dir=tmp_path / "artifacts_kaggle" / "faiss",
-        )
-        res_k = ingest_kaggle_directory(k_dir, cfg=test_cfg, limit=10, batch_size=5)
-        assert res_k["ingested"] == 2
-        _assert_symmetric_job_counts(res_k["counts"], 2)
-        print(f"   OK: Streaming Kaggle 3-CSV importer ingested {res_k['ingested']} jobs cleanly!")
 
         # Restore the module global so a later real server start is unaffected.
         api_main._pipeline = None
