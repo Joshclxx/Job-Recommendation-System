@@ -133,6 +133,8 @@ export default function HomePage() {
   const [liveResult, setLiveResult] = useState(null);
   const [liveLoading, setLiveLoading] = useState(false);
   const [liveError, setLiveError] = useState("");
+  const [liveCandidateId, setLiveCandidateId] = useState("");
+  const [liveResumePrompt, setLiveResumePrompt] = useState("");
 
   const skillNames = useMemo(() => {
     const map = {};
@@ -380,21 +382,64 @@ export default function HomePage() {
     if (!what) return;
     setLiveLoading(true);
     setLiveError("");
+    setLiveResumePrompt("");
     setLiveResult(null);
     try {
-      const params = new URLSearchParams({
-        what,
-        country: liveCountry,
-        results_per_page: String(liveResultsPerPage),
+      // Always verify resume existence against the backend before the final fetch attempt.
+      const resumesRes = await fetch(`${API_BASE}/resumes?limit=50`);
+      if (!resumesRes.ok) {
+        throw new Error(`Could not verify uploaded resumes (HTTP ${resumesRes.status}).`);
+      }
+      const freshResumes = await resumesRes.json();
+      setStoredResumes(freshResumes);
+
+      const availableIds = new Set(freshResumes.map((r) => r.candidate_id));
+      const activeId = result?.candidate?.candidate_id;
+      let targetCandidateId = "";
+      if (liveCandidateId && availableIds.has(liveCandidateId)) {
+        targetCandidateId = liveCandidateId;
+      } else if (activeId && availableIds.has(activeId)) {
+        targetCandidateId = activeId;
+      } else if (freshResumes.length > 0) {
+        targetCandidateId = freshResumes[0].candidate_id;
+      }
+
+      if (!targetCandidateId) {
+        setLiveResumePrompt(
+          "Please upload or paste a resume first before fetching live jobs from Adzuna. We check for a saved resume so fetched jobs can be stored across the 3 local DBs and matched to your profile."
+        );
+        return;
+      }
+      setLiveCandidateId(targetCandidateId);
+
+      const res = await fetch(`${API_BASE}/jobs/live/fetch-and-match`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          what,
+          where: liveWhere.trim(),
+          country: liveCountry,
+          results_per_page: Number(liveResultsPerPage),
+          candidate_id: targetCandidateId,
+          top_k: Number(topK),
+          include_ineligible: includeIneligible,
+          domain_filter: domainFilter,
+          ...weights,
+        }),
       });
-      const where = liveWhere.trim();
-      if (where) params.set("where", where);
-      const res = await fetch(`${API_BASE}/jobs/live?${params.toString()}`);
       if (!res.ok) {
         const body = await res.json().catch(() => null);
-        throw new Error(body?.detail || `HTTP ${res.status}`);
+        const detail = body?.detail || `HTTP ${res.status}`;
+        if ((res.status === 400 || res.status === 404) && String(detail).toLowerCase().includes("resume")) {
+          setLiveResumePrompt(detail);
+          return;
+        }
+        throw new Error(detail);
       }
-      setLiveResult(await res.json());
+      const data = await res.json();
+      setLiveResult(data);
+      refreshStats();
+      loadResumes();
     } catch (e) {
       setLiveError(e.message);
     } finally {
@@ -1100,14 +1145,51 @@ export default function HomePage() {
         <div className="panel">
           <div className="job-top">
             <div>
-              <h3 style={{ margin: "0 0 4px" }}>Live Job Search (Adzuna)</h3>
+              <h3 style={{ margin: "0 0 4px" }}>Live Job Search (Adzuna → 3 Local DBs → Match)</h3>
               <p className="subtitle" style={{ margin: 0 }}>
-                Optional external search proxied through the local backend. Results are fetched live and
-                are not stored; nothing is added to the 3 local DBs.
+                Requires an uploaded resume before fetching. Fetched Adzuna jobs are split and saved
+                into all 3 local DBs (SQLite JSON, FTS5 BM25, FAISS), then matched against your resume.
               </p>
             </div>
-            <span className="badge badge-warn">external API • not persisted</span>
+            <span className="badge badge-info">saved to 3 local DBs • matched to resume</span>
           </div>
+
+          {storedResumes.length === 0 ? (
+            <div className="status-box" style={{ marginTop: 14, justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+              <span>
+                No uploaded resume found yet. Upload or paste your resume first so we can verify it
+                before fetching Adzuna jobs and matching them across the 3 local DBs.
+              </span>
+              <button className="btn btn-primary" onClick={() => setTab("upload")}>
+                Go to Upload Resume →
+              </button>
+            </div>
+          ) : (
+            <div className="control-item" style={{ marginTop: 14, maxWidth: 460 }}>
+              <label htmlFor="live-candidate">Match Against Uploaded Resume</label>
+              <select
+                id="live-candidate"
+                value={
+                  liveCandidateId && storedResumes.some((r) => r.candidate_id === liveCandidateId)
+                    ? liveCandidateId
+                    : result?.candidate?.candidate_id &&
+                      storedResumes.some((r) => r.candidate_id === result.candidate.candidate_id)
+                    ? result.candidate.candidate_id
+                    : storedResumes[0]?.candidate_id || ""
+                }
+                onChange={(e) => {
+                  setLiveCandidateId(e.target.value);
+                  setLiveResumePrompt("");
+                }}
+              >
+                {storedResumes.map((r) => (
+                  <option key={r.candidate_id} value={r.candidate_id}>
+                    {r.name} — {r.current_title || r.domain} ({r.candidate_id})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="controls-grid" style={{ marginTop: 14 }}>
             <div className="control-item">
@@ -1164,14 +1246,25 @@ export default function HomePage() {
               onClick={handleLiveSearch}
               disabled={!liveWhat.trim() || liveLoading}
             >
-              {liveLoading ? "Searching Adzuna..." : "Search Live Jobs"}
+              {liveLoading ? "Checking resume, fetching & matching..." : "Search, Save to 3 DBs & Match"}
             </button>
           </div>
 
           {liveLoading && (
             <div className="status-box" role="status" aria-live="polite">
               <span className="spinner" aria-hidden="true" />
-              <span>Querying the Adzuna Jobs API through the local proxy...</span>
+              <span>
+                Verifying resume, fetching Adzuna jobs, splitting into 3 local DBs, and matching...
+              </span>
+            </div>
+          )}
+
+          {liveResumePrompt && (
+            <div className="error-box" role="alert" style={{ flexWrap: "wrap", gap: 10 }}>
+              <span>{liveResumePrompt}</span>
+              <button className="btn btn-primary" onClick={() => setTab("upload")}>
+                Upload Resume First →
+              </button>
             </div>
           )}
 
@@ -1181,41 +1274,91 @@ export default function HomePage() {
             </div>
           )}
 
-          {liveResult && (
-            <>
-              <div className="results-heading">
-                <h3 style={{ margin: 0 }}>Live Results ({liveResult.jobs.length})</h3>
-                <span className="badge badge-info">
-                  Adzuna reports {(liveResult.count || 0).toLocaleString()} total postings for this search
-                </span>
-              </div>
-              {liveResult.jobs.length === 0 && (
-                <p className="subtitle">No postings matched. Try broader keywords or another country.</p>
-              )}
-              {liveResult.jobs.map((j, i) => (
-                <div className="job-card" key={i}>
-                  <div className="job-top">
-                    <div>
-                      <div style={{ fontSize: "1.02rem", fontWeight: 700 }}>{j.title}</div>
-                      <div style={{ fontSize: "0.84rem", color: "#475569" }}>
-                        {j.company || "Unknown company"} • {j.location || "Location not specified"}
-                      </div>
+          {liveResult && (() => {
+            const metaById = {};
+            (liveResult.fetched_jobs || []).forEach((fj) => {
+              metaById[fj.job_id] = fj;
+            });
+            const matches = liveResult.match_response?.matches || [];
+            const receipts = liveResult.stored_jobs_in_3dbs || {};
+            return (
+              <>
+                <div className="status-box status-ok" role="status" style={{ flexWrap: "wrap", gap: 10, justifyContent: "space-between" }}>
+                  <div>
+                    <strong>
+                      Fetched {liveResult.fetched_count ?? 0} Adzuna jobs → Saved {liveResult.ingested_count ?? 0} to all 3 local DBs
+                      ({liveResult.new_jobs_added ?? 0} new) → Matched against{" "}
+                      {liveResult.match_response?.candidate?.name || liveResult.candidate_id}
+                    </strong>
+                    <div style={{ fontSize: "0.78rem", marginTop: 4 }}>
+                      {receipts.structured_db} • {receipts.tokens_db} • {receipts.embeddings_db}
                     </div>
-                    {j.salary_min != null && j.salary_max != null && (
-                      <span className="badge badge-ok">
-                        Salary: {j.salary_min.toLocaleString()} – {j.salary_max.toLocaleString()}
-                      </span>
-                    )}
                   </div>
-                  {j.url && (
-                    <a className="live-job-link" href={j.url} target="_blank" rel="noreferrer">
-                      View posting on Adzuna →
-                    </a>
-                  )}
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      if (liveResult.match_response) {
+                        setResult(liveResult.match_response);
+                        setTab("upload");
+                      }
+                    }}
+                  >
+                    Open Full Breakdown in Tab 1 →
+                  </button>
                 </div>
-                ))}
-            </>
-          )}
+
+                <div className="results-heading">
+                  <h3 style={{ margin: 0 }}>Matched Jobs ({matches.length})</h3>
+                  <span className="badge badge-info">
+                    Adzuna reports {(liveResult.adzuna_total_count || 0).toLocaleString()} total postings • Searched{" "}
+                    {(liveResult.match_response?.total_jobs_searched || 0).toLocaleString()} local jobs
+                  </span>
+                </div>
+
+                {matches.length === 0 && (
+                  <p className="subtitle">No matching jobs found. Try broader keywords or another country.</p>
+                )}
+
+                {matches.map((m) => {
+                  const adz = metaById[m.job_id];
+                  const eligible = m.scores?.eligibility === 1;
+                  return (
+                    <div className={`job-card ${eligible ? "" : "ineligible"}`} key={m.job_id}>
+                      <div className="job-top">
+                        <div>
+                          <div style={{ fontSize: "1.02rem", fontWeight: 700 }}>
+                            {m.job_title}{" "}
+                            {adz && <span className="badge badge-info" style={{ marginLeft: 6 }}>Adzuna</span>}
+                          </div>
+                          <div style={{ fontSize: "0.84rem", color: "#475569" }}>
+                            {m.company || "Unknown company"} • {m.location || "Location not specified"} • {m.remote_policy}
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                          <span className={`badge ${eligible ? "badge-ok" : "badge-bad"}`}>
+                            {eligible ? `Eligible • ${Math.round((m.scores?.final_rank_score || 0) * 100)}%` : "Ineligible (E = 0)"}
+                          </span>
+                          {adz?.salary_min != null && adz?.salary_max != null && (
+                            <span className="badge badge-ok">
+                              Salary: {adz.salary_min.toLocaleString()} – {adz.salary_max.toLocaleString()}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {m.explanation_summary && (
+                        <p style={{ fontSize: "0.84rem", margin: "6px 0" }}>{m.explanation_summary}</p>
+                      )}
+                      {adz?.url && (
+                        <a className="live-job-link" href={adz.url} target="_blank" rel="noreferrer">
+                          View posting on Adzuna →
+                        </a>
+                      )}
+                    </div>
+                  );
+                })}
+              </>
+            );
+          })()}
         </div>
       )}
     </div>
