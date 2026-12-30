@@ -136,6 +136,19 @@ export default function HomePage() {
   const [liveCandidateId, setLiveCandidateId] = useState("");
   const [liveResumePrompt, setLiveResumePrompt] = useState("");
 
+  // Blood Browser (headless non-Chromium URL job puller)
+  const [browserSources, setBrowserSources] = useState([]);
+  const [browserEngine, setBrowserEngine] = useState(null);
+  const [selectedPresetIds, setSelectedPresetIds] = useState([]);
+  const [customUrlsText, setCustomUrlsText] = useState("");
+  const [browserKeyword, setBrowserKeyword] = useState("");
+  const [browserMaxJobs, setBrowserMaxJobs] = useState(8);
+  const [browserCandidateId, setBrowserCandidateId] = useState("");
+  const [browserResumePrompt, setBrowserResumePrompt] = useState("");
+  const [browserLoading, setBrowserLoading] = useState(false);
+  const [browserError, setBrowserError] = useState("");
+  const [browserResult, setBrowserResult] = useState(null);
+
   const skillNames = useMemo(() => {
     const map = {};
     skills.forEach((s) => {
@@ -185,10 +198,26 @@ export default function HomePage() {
     } catch {}
   }
 
+  async function loadBrowserSources() {
+    try {
+      const res = await fetch(`${API_BASE}/jobs/browser/sources`);
+      if (res.ok) {
+        const data = await res.json();
+        setBrowserEngine(data.engine || null);
+        const list = data.sources || [];
+        setBrowserSources(list);
+        setSelectedPresetIds((prev) =>
+          prev.length > 0 ? prev : list.filter((s) => s.default).map((s) => s.id)
+        );
+      }
+    } catch {}
+  }
+
   useEffect(() => {
     refreshStats();
     loadResumes();
     loadSkills();
+    loadBrowserSources();
   }, []);
 
   useEffect(() => {
@@ -447,6 +476,83 @@ export default function HomePage() {
     }
   }
 
+  async function handleBrowserPull() {
+    const customUrls = customUrlsText
+      .split(/\r?\n/)
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (selectedPresetIds.length === 0 && customUrls.length === 0) {
+      setBrowserError("Select at least one built-in job board or paste a custom URL.");
+      return;
+    }
+
+    setBrowserLoading(true);
+    setBrowserError("");
+    setBrowserResumePrompt("");
+    setBrowserResult(null);
+    try {
+      // Check uploaded resumes on backend before launching Blood Browser.
+      const resumesRes = await fetch(`${API_BASE}/resumes?limit=50`);
+      if (!resumesRes.ok) {
+        throw new Error(`Could not verify uploaded resumes (HTTP ${resumesRes.status}).`);
+      }
+      const freshResumes = await resumesRes.json();
+      setStoredResumes(freshResumes);
+
+      const availableIds = new Set(freshResumes.map((r) => r.candidate_id));
+      const activeId = result?.candidate?.candidate_id;
+      let targetCid = "";
+      if (browserCandidateId && availableIds.has(browserCandidateId)) {
+        targetCid = browserCandidateId;
+      } else if (activeId && availableIds.has(activeId)) {
+        targetCid = activeId;
+      } else if (freshResumes.length > 0) {
+        targetCid = freshResumes[0].candidate_id;
+      }
+
+      if (!targetCid) {
+        setBrowserResumePrompt(
+          "Please upload or paste a resume first before pulling jobs with Blood Browser. We verify your resume before fetching so pulled jobs are saved to the 3 local DBs and matched to you."
+        );
+        return;
+      }
+      setBrowserCandidateId(targetCid);
+
+      const res = await fetch(`${API_BASE}/jobs/browser/pull-and-match`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          preset_ids: selectedPresetIds,
+          custom_urls: customUrls,
+          keyword: browserKeyword.trim(),
+          max_jobs_per_url: Number(browserMaxJobs),
+          candidate_id: targetCid,
+          top_k: Number(topK),
+          include_ineligible: includeIneligible,
+          domain_filter: domainFilter,
+          ...weights,
+        }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        const detail = body?.detail || `HTTP ${res.status}`;
+        if ((res.status === 400 || res.status === 404) && String(detail).toLowerCase().includes("resume")) {
+          setBrowserResumePrompt(detail);
+          return;
+        }
+        throw new Error(detail);
+      }
+      const data = await res.json();
+      setBrowserResult(data);
+      refreshStats();
+      loadResumes();
+    } catch (e) {
+      setBrowserError(e.message);
+    } finally {
+      setBrowserLoading(false);
+    }
+  }
+
   const counts = stats?.counts || {};
   const busy = loading || profileSaving;
 
@@ -538,6 +644,9 @@ export default function HomePage() {
         </button>
         <button className={`tab-btn ${tab === "live" ? "active" : ""}`} onClick={() => setTab("live")}>
           4. Live Jobs (Adzuna API)
+        </button>
+        <button className={`tab-btn ${tab === "browser" ? "active" : ""}`} onClick={() => setTab("browser")}>
+          5. Blood Browser (URLs)
         </button>
       </div>
 
@@ -1351,6 +1460,315 @@ export default function HomePage() {
                       {adz?.url && (
                         <a className="live-job-link" href={adz.url} target="_blank" rel="noreferrer">
                           View posting on Adzuna →
+                        </a>
+                      )}
+                    </div>
+                  );
+                })}
+              </>
+            );
+          })()}
+        </div>
+      )}
+
+      {tab === "browser" && (
+        <div className="panel">
+          <div className="job-top">
+            <div>
+              <h3 style={{ margin: "0 0 4px" }}>Blood Browser — Built-in & Custom URL Job Puller</h3>
+              <p className="subtitle" style={{ margin: 0 }}>
+                Uses lightweight non-Chromium <strong>Blood Browser</strong> to pull jobs from
+                built-in portals or your own links, splits and saves them into all 3 local DBs
+                (SQLite JSON, FTS5 BM25, FAISS), and matches them against your uploaded resume.
+              </p>
+            </div>
+            <span className={`badge ${browserEngine?.available === false ? "badge-bad" : "badge-info"}`}>
+              {browserEngine?.available === false ? "Blood Browser unavailable" : "Blood Browser • 3-DB sync"}
+            </span>
+          </div>
+
+          {storedResumes.length === 0 ? (
+            <div className="status-box" style={{ marginTop: 14, justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+              <span>
+                Upload or paste a resume first before pulling jobs with Blood Browser. We verify a
+                saved resume exists before fetching any URL.
+              </span>
+              <button className="btn btn-primary" onClick={() => setTab("upload")}>
+                Go to Upload Resume →
+              </button>
+            </div>
+          ) : (
+            <div className="control-item" style={{ marginTop: 14, maxWidth: 480 }}>
+              <label htmlFor="browser-candidate">Match Against Uploaded Resume</label>
+              <select
+                id="browser-candidate"
+                value={
+                  browserCandidateId && storedResumes.some((r) => r.candidate_id === browserCandidateId)
+                    ? browserCandidateId
+                    : result?.candidate?.candidate_id &&
+                      storedResumes.some((r) => r.candidate_id === result.candidate.candidate_id)
+                    ? result.candidate.candidate_id
+                    : storedResumes[0]?.candidate_id || ""
+                }
+                onChange={(e) => {
+                  setBrowserCandidateId(e.target.value);
+                  setBrowserResumePrompt("");
+                }}
+              >
+                {storedResumes.map((r) => (
+                  <option key={r.candidate_id} value={r.candidate_id}>
+                    {r.name} — {r.current_title || r.domain} ({r.candidate_id})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div style={{ marginTop: 16 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+              <strong style={{ fontSize: "0.9rem" }}>
+                Built-in Job Board Links ({selectedPresetIds.length} / {browserSources.length} selected)
+              </strong>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setSelectedPresetIds(browserSources.filter((s) => s.default).map((s) => s.id))}
+                >
+                  Recommended
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setSelectedPresetIds(browserSources.map((s) => s.id))}
+                >
+                  Select All
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setSelectedPresetIds([])}
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+
+            {["Remote & Global", "Startup & Developer", "India-Focused"].map((cat) => {
+              const items = browserSources.filter((s) => s.category === cat);
+              if (items.length === 0) return null;
+              return (
+                <div key={cat} style={{ marginTop: 10 }}>
+                  <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "#475569", marginBottom: 4 }}>
+                    {cat}
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {items.map((src) => {
+                      const active = selectedPresetIds.includes(src.id);
+                      return (
+                        <label
+                          key={src.id}
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 6,
+                            padding: "4px 10px",
+                            borderRadius: 999,
+                            border: active ? "1px solid #2563eb" : "1px solid #cbd5e1",
+                            background: active ? "#eff6ff" : "#fff",
+                            fontSize: "0.8rem",
+                            cursor: "pointer",
+                          }}
+                          title={src.url}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={active}
+                            onChange={() =>
+                              setSelectedPresetIds((prev) =>
+                                prev.includes(src.id)
+                                  ? prev.filter((x) => x !== src.id)
+                                  : [...prev, src.id]
+                              )
+                            }
+                          />
+                          <span>{src.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="controls-grid" style={{ marginTop: 16 }}>
+            <div className="control-item">
+              <label htmlFor="browser-keyword">Keyword Filter (optional)</label>
+              <input
+                id="browser-keyword"
+                type="text"
+                value={browserKeyword}
+                placeholder="e.g. python backend kubernetes"
+                onChange={(e) => setBrowserKeyword(e.target.value)}
+              />
+            </div>
+            <div className="control-item">
+              <label htmlFor="browser-max-jobs">Max Jobs per URL</label>
+              <select
+                id="browser-max-jobs"
+                value={browserMaxJobs}
+                onChange={(e) => setBrowserMaxJobs(Number(e.target.value))}
+              >
+                <option value={5}>5</option>
+                <option value={8}>8</option>
+                <option value={12}>12</option>
+                <option value={20}>20</option>
+              </select>
+            </div>
+          </div>
+
+          <div style={{ marginTop: 12 }}>
+            <label htmlFor="browser-custom-urls" style={{ fontWeight: 600, fontSize: "0.85rem", display: "block", marginBottom: 6 }}>
+              Custom Job or Career Page URLs (optional, one per line)
+            </label>
+            <textarea
+              id="browser-custom-urls"
+              value={customUrlsText}
+              onChange={(e) => setCustomUrlsText(e.target.value)}
+              placeholder={"https://weworkremotely.com/categories/remote-back-end-programming-jobs\nhttps://www.python.org/jobs/"}
+              style={{ minHeight: 86 }}
+            />
+          </div>
+
+          <div className="btn-row">
+            <button
+              className="btn btn-primary"
+              onClick={handleBrowserPull}
+              disabled={browserLoading}
+            >
+              {browserLoading
+                ? "Running Blood Browser & Matching..."
+                : "Pull Jobs with Blood Browser, Save to 3 DBs & Match"}
+            </button>
+          </div>
+
+          {browserLoading && (
+            <div className="status-box" role="status" aria-live="polite">
+              <span className="spinner" aria-hidden="true" />
+              <span>
+                Checking resume, rendering URLs in Blood Browser, saving to SQLite/FTS5/FAISS, and matching...
+              </span>
+            </div>
+          )}
+
+          {browserResumePrompt && (
+            <div className="error-box" role="alert" style={{ flexWrap: "wrap", gap: 10 }}>
+              <span>{browserResumePrompt}</span>
+              <button className="btn btn-primary" onClick={() => setTab("upload")}>
+                Upload Resume First →
+              </button>
+            </div>
+          )}
+
+          {browserError && (
+            <div className="error-box" role="alert">
+              <span>Blood Browser pull failed: {browserError}</span>
+            </div>
+          )}
+
+          {browserResult && (() => {
+            const metaById = {};
+            (browserResult.pulled_jobs || []).forEach((pj) => {
+              metaById[pj.job_id] = pj;
+            });
+            const matches = browserResult.match_response?.matches || [];
+            const receipts = browserResult.stored_jobs_in_3dbs || {};
+            const reports = browserResult.source_reports || [];
+            return (
+              <>
+                <div className="status-box status-ok" role="status" style={{ flexWrap: "wrap", gap: 10, justifyContent: "space-between" }}>
+                  <div>
+                    <strong>
+                      Pulled {browserResult.fetched_count ?? 0} jobs via Blood Browser → Saved{" "}
+                      {browserResult.ingested_count ?? 0} to all 3 local DBs ({browserResult.new_jobs_added ?? 0} new) →
+                      Matched against {browserResult.match_response?.candidate?.name || browserResult.candidate_id}
+                    </strong>
+                    <div style={{ fontSize: "0.78rem", marginTop: 4 }}>
+                      {receipts.structured_db} • {receipts.tokens_db} • {receipts.embeddings_db}
+                    </div>
+                  </div>
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      if (browserResult.match_response) {
+                        setResult(browserResult.match_response);
+                        setTab("upload");
+                      }
+                    }}
+                  >
+                    Open Full Breakdown in Tab 1 →
+                  </button>
+                </div>
+
+                {reports.length > 0 && (
+                  <div style={{ marginTop: 12, display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {reports.map((rep, idx) => (
+                      <span
+                        key={idx}
+                        className={`badge ${
+                          rep.status === "ok"
+                            ? "badge-ok"
+                            : rep.status === "blocked" || rep.status === "error"
+                            ? "badge-bad"
+                            : "badge-warn"
+                        }`}
+                        title={rep.error || `${rep.mode || ""} (${rep.elapsed_ms || 0} ms)`}
+                      >
+                        {rep.url}: {rep.status === "ok" ? `${rep.jobs_extracted} jobs` : rep.error || rep.status}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div className="results-heading">
+                  <h3 style={{ margin: 0 }}>Matched Jobs ({matches.length})</h3>
+                  <span className="badge badge-info">
+                    Searched {(browserResult.match_response?.total_jobs_searched || 0).toLocaleString()} local jobs
+                  </span>
+                </div>
+
+                {matches.map((m) => {
+                  const pulled = metaById[m.job_id];
+                  const eligible = m.scores?.eligibility === 1;
+                  return (
+                    <div className={`job-card ${eligible ? "" : "ineligible"}`} key={m.job_id}>
+                      <div className="job-top">
+                        <div>
+                          <div style={{ fontSize: "1.02rem", fontWeight: 700 }}>
+                            {m.job_title}{" "}
+                            {pulled && (
+                              <span className="badge badge-info" style={{ marginLeft: 6 }}>
+                                {pulled.source}
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: "0.84rem", color: "#475569" }}>
+                            {m.company || "Unknown company"} • {m.location || "Location not specified"} • {m.remote_policy}
+                          </div>
+                        </div>
+                        <span className={`badge ${eligible ? "badge-ok" : "badge-bad"}`}>
+                          {eligible
+                            ? `Eligible • ${Math.round((m.scores?.final_rank_score || 0) * 100)}%`
+                            : "Ineligible (E = 0)"}
+                        </span>
+                      </div>
+                      {m.explanation_summary && (
+                        <p style={{ fontSize: "0.84rem", margin: "6px 0" }}>{m.explanation_summary}</p>
+                      )}
+                      {pulled?.url && (
+                        <a className="live-job-link" href={pulled.url} target="_blank" rel="noreferrer">
+                          Open job link →
                         </a>
                       )}
                     </div>
