@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 
 from src.adzuna import normalize_adzuna_result
+from src.blood_browser import pull_jobs_with_blood_browser
 from src.config import Settings, settings
 from src.manual_parser import ManualRecruitmentParser, extract_text_from_file
 from src.rules_engine import DeterministicRulesEngine
@@ -160,7 +161,7 @@ class ColdStartPlatformPipeline:
         )
 
     def resolve_required_resume(self, candidate_id: Optional[str] = None) -> Dict[str, Any]:
-        """Verify that a resume exists before fetching live jobs; raise if missing."""
+        """Verify that an uploaded resume exists before fetching or pulling external jobs."""
         if candidate_id:
             resume = self.store.get_resume(candidate_id)
             if not resume:
@@ -246,6 +247,64 @@ class ColdStartPlatformPipeline:
             },
             "counts": after_counts,
             "fetched_jobs": fetched_jobs,
+            "match_response": to_dict(match_response),
+        }
+
+    def pull_and_match_blood_browser_jobs(
+        self,
+        urls: List[str],
+        keyword: str = "",
+        max_jobs_per_url: int = 8,
+        candidate_id: Optional[str] = None,
+        top_k: int = 15,
+        include_ineligible: bool = True,
+        domain_filter: Optional[str] = None,
+        weight_overrides: Optional[Dict[str, float]] = None,
+    ) -> Dict[str, Any]:
+        """Verify resume exists -> pull jobs with Blood Browser -> split into 3 DBs -> match."""
+        resume = self.resolve_required_resume(candidate_id)
+        resolved_cid = resume["candidate_id"]
+
+        pull_out = pull_jobs_with_blood_browser(
+            urls=urls,
+            skill_graph=self.skill_graph,
+            parser=self.parser,
+            keyword=keyword,
+            max_jobs_per_url=max_jobs_per_url,
+        )
+        normalized_jobs = pull_out["normalized_jobs"]
+        before_counts = self.store.get_counts()
+        ingested_count = 0
+        if normalized_jobs:
+            ingested_count = self.store.bulk_ingest_jobs(
+                normalized_jobs, rebuild_vectors=True, persist_vectors=True
+            )
+        after_counts = self.store.get_counts()
+        new_jobs_added = max(
+            0, after_counts["jobs_structured"] - before_counts["jobs_structured"]
+        )
+
+        match_response = self.recommend_for_existing_candidate(
+            candidate_id=resolved_cid,
+            top_k=top_k,
+            include_ineligible=include_ineligible,
+            domain_filter=domain_filter,
+            weight_overrides=weight_overrides,
+        )
+
+        return {
+            "candidate_id": resolved_cid,
+            "fetched_count": len(normalized_jobs),
+            "ingested_count": ingested_count,
+            "new_jobs_added": new_jobs_added,
+            "source_reports": pull_out["source_reports"],
+            "stored_jobs_in_3dbs": {
+                "structured_db": f"sqlite:jobs (total={after_counts['jobs_structured']}, edges={after_counts['job_skill_edges']})",
+                "tokens_db": f"sqlite_fts5:jobs_fts (total={after_counts['jobs_fts_tokens']})",
+                "embeddings_db": f"{self.store.job_vector_mode}:jobs (total={after_counts['jobs_embeddings']})",
+            },
+            "counts": after_counts,
+            "pulled_jobs": pull_out["pulled_meta"],
             "match_response": to_dict(match_response),
         }
 

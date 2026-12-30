@@ -10,9 +10,11 @@ from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from src.adzuna import fetch_adzuna_jobs
+from src.blood_browser import PRESET_BY_ID, PRESET_JOB_SOURCES, get_blood_browser_status
 from src.pipeline import ColdStartPlatformPipeline
 from src.schemas import (
     AdzunaFetchAndMatchRequest,
+    BloodBrowserPullRequest,
     ProfileEditRequest,
     RawTextResumeRequest,
     to_dict,
@@ -314,3 +316,64 @@ def fetch_and_match_live_jobs(req: AdzunaFetchAndMatchRequest) -> Dict[str, Any]
         domain_filter=req.domain_filter if req.domain_filter and req.domain_filter != "all" else None,
         weight_overrides=overrides or None,
     )
+
+
+@app.get("/jobs/browser/sources")
+def list_blood_browser_sources() -> Dict[str, Any]:
+    """Return built-in job board URLs and Blood Browser runtime availability."""
+    return {
+        "engine": get_blood_browser_status(),
+        "sources": PRESET_JOB_SOURCES,
+    }
+
+
+@app.post("/jobs/browser/pull-and-match")
+def pull_and_match_via_blood_browser(req: BloodBrowserPullRequest) -> Dict[str, Any]:
+    """Verify resume exists -> pull jobs via Blood Browser -> save to 3 DBs -> match resume."""
+    pipe = get_pipeline()
+    try:
+        resume = pipe.resolve_required_resume(req.candidate_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    urls: List[str] = []
+    for pid in req.preset_ids:
+        preset = PRESET_BY_ID.get(pid)
+        if preset:
+            urls.append(preset["url"])
+    for raw_u in req.custom_urls:
+        if raw_u and raw_u.strip():
+            urls.append(raw_u.strip())
+
+    if not urls:
+        raise HTTPException(
+            status_code=400,
+            detail="Select at least one built-in source or enter at least one custom URL.",
+        )
+
+    overrides = {
+        k: v
+        for k, v in {
+            "w_e": req.w_e,
+            "w_s": req.w_s,
+            "w_x": req.w_x,
+            "w_t": req.w_t,
+            "w_p": req.w_p,
+        }.items()
+        if v is not None
+    }
+    try:
+        return pipe.pull_and_match_blood_browser_jobs(
+            urls=urls,
+            keyword=req.keyword.strip(),
+            max_jobs_per_url=req.max_jobs_per_url,
+            candidate_id=resume["candidate_id"],
+            top_k=max(1, min(req.top_k, 100)),
+            include_ineligible=req.include_ineligible,
+            domain_filter=req.domain_filter if req.domain_filter and req.domain_filter != "all" else None,
+            weight_overrides=overrides or None,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))

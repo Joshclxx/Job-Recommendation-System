@@ -217,3 +217,19 @@ class AdzunaFetchAndMatchRequest(BaseModel):
     w_x: Optional[float] = None
     w_t: Optional[float] = None
     w_p: Optional[float] = None
+
+
+class BloodBrowserPullRequest(BaseModel):
+    preset_ids: List[str] = Field(default_factory=list)
+    custom_urls: List[str] = Field(default_factory=list)
+    keyword: str = ""
+    max_jobs_per_url: int = Field(default=8, ge=1, le=25)
+    candidate_id: Optional[str] = None
+    top_k: int = Field(default=15, ge=1, le=100)
+    include_ineligible: bool = True
+    domain_filter: Optional[str] = None
+    w_e: Optional[float] = None
+    w_s: Optional[float] = None
+    w_x: Optional[float] = None
+    w_t: Optional[float] = None
+    w_p: Optional[float] = None
