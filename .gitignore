@@ -15,9 +15,6 @@ __pycache__/
 **/*.pyc
 **/*.pyo
 
-# Kaggle cache
-.cache/
-
 # Next.js build output
 frontend/.next/
 

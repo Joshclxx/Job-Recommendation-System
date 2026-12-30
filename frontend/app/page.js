@@ -569,7 +569,7 @@ export default function HomePage() {
                     <option value="finance">Finance</option>
                     <option value="ai_ml">AI & ML</option>
                     <option value="sales">Sales</option>
-                    <option value="general">General (LinkedIn)</option>
+                    <option value="general">General</option>
                   </select>
                 </div>
               </div>

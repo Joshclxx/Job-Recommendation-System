@@ -19,7 +19,6 @@ Find jobs from a resume and see why each one ranks where it does.
 [![PyPDF](https://img.shields.io/badge/PyPDF-PDF_Processing-red)](https://pypdf.readthedocs.io)
 [![python-docx](https://img.shields.io/badge/python--docx-DOCX_Processing-185ABD)](https://python-docx.readthedocs.io)
 [![Hugging Face](https://img.shields.io/badge/Hugging_Face-Models-FFD21E?logo=huggingface&logoColor=black)](https://huggingface.co)
-[![Kaggle](https://img.shields.io/badge/Kaggle-Dataset_Integration-20BEFF?logo=kaggle)](https://www.kaggle.com)
 
 </div>
 
@@ -35,7 +34,7 @@ The app searches local job descriptions using keywords, meaning and relationship
 
 For example, the parser recognizes **K8s** as **Kubernetes**. The scorer can give a Go developer partial credit for a Rust requirement while still showing Rust as a gap. A missing mandatory credential can rule out a job even when the skills match.
 
-Start with **150 bundled jobs** across five domains. The [LinkedIn dataset](#optional-linkedin-import) is a separate, optional import. Parsing, embedding inference, and ranking run locally with the default setup. No hosted LLM or API key is required for the demo.
+Start with **150 bundled jobs** across five domains. Parsing, embedding inference, and ranking run locally with the default setup. No hosted LLM or API key is required for the demo.
 
 ## Application preview
 
@@ -142,7 +141,7 @@ flowchart TD
     P <--> R["Resume parser and skill graph"]
     P <--> SQL["SQLite records, skill indexes and FTS5"]
     P <--> V["Local embeddings and FAISS indexes"]
-    I["Optional LinkedIn importer"] --> SQL
+    I["Optional Adzuna importer"] --> SQL
     I --> V
 ```
 
@@ -156,7 +155,7 @@ flowchart TD
 | Records and keyword search | [SQLite](https://sqlite.org) with write-ahead logging, indexed skill tables and [FTS5](https://sqlite.org/fts5.html) |
 | Semantic search | [Sentence Transformers](https://sbert.net), NumPy and [FAISS](https://github.com/facebookresearch/faiss) |
 | Skill relationships | [NetworkX](https://networkx.org) directed graph and weighted adjacency maps built from the [ontology](data/skill_ontology.json) |
-| Verification | FastAPI `TestClient`, temporary stores and generated document and CSV fixtures |
+| Verification | FastAPI `TestClient`, temporary stores and generated document fixtures |
 
 See the [original Obsidian project map](jrs_obsidian_graph_view.png) for a larger overview and the [skill graph diagrams](knowledge-graph.md) for individual transfer links.
 
@@ -316,32 +315,6 @@ To return to the sample data, stop the services and use a fresh artifacts direct
 
 Optionally place an ESCO `skills_en.csv` in `data/esco/` before starting the API. The pipeline matches `preferredLabel` to known skills and adds `conceptUri` and new `altLabels` in memory. The importer uses the stored ontology without this overlay.
 
-### Optional LinkedIn import
-
-The [importer](scripts/ingest_kaggle_linkedin.py) targets [asaniczka's 1.3M LinkedIn Jobs & Skills (2024)](https://www.kaggle.com/datasets/asaniczka/1-3m-linkedin-jobs-and-skills-2024) on Kaggle. The 1.3 million figure describes the historical dataset. The repository provides no full-scale performance benchmark.
-
-Stop the backend first so it reloads the updated indexes on restart. Use a separate artifacts directory if you want to keep sample and imported records apart. Importing into a seeded store retains the sample jobs.
-
-With the virtual environment active, choose **one** command. Without `--data-dir`, KaggleHub requests the dataset before applying the row limit. Even a small import can require the full download.
-
-```bash
-# Default limit and batch size
-python scripts/ingest_kaggle_linkedin.py --limit 5000 --batch-size 2000
-
-# Larger import (compression starts at 50,000 unique jobs)
-python scripts/ingest_kaggle_linkedin.py --limit 100000
-
-# All available postings
-python scripts/ingest_kaggle_linkedin.py --limit 0
-
-# Use files already downloaded and extracted into ./linkedin-data
-python scripts/ingest_kaggle_linkedin.py --data-dir ./linkedin-data --limit 5000
-```
-
-The importer requires `linkedin_job_postings.csv`. It stages rows with a `job_link` in `_kaggle_staging.sqlite`, deduplicates by link and joins `job_skills.csv` and `job_summary.csv` when present. Supply all three for richer results. The limit counts linked rows before deduplication.
-
-It extracts constraints from the combined text, treats recognized skills as core and writes jobs in batches. It checkpoints vectors every 25 batches and at completion. Allow disk space for staging and indexes, and memory for link sets, encoding and index migration. An interruption can leave SQLite ahead of the last vector checkpoint. Restart after a completed import and compare counts at `/stats`.
-
 ### Optional live Adzuna import
 
 The [Adzuna importer](scripts/ingest_adzuna.py) pulls live postings from the [Adzuna Jobs API](https://developer.adzuna.com) into the same three representations. The free tier allows 250 calls per day, 2,500 per month and up to 50 results per call, and requires attribution and non-commercial use.
@@ -397,7 +370,7 @@ Run from the repository root with the virtual environment active and any `RECRUI
 python tests/test_end_to_end.py
 ```
 
-[The end-to-end suite](tests/test_end_to_end.py) uses FastAPI's in-process client, temporary SQLite and FAISS stores, and a two-job CSV fixture. It checks seed and resume counts, the real embedding, vector and graph backends, DOCX and PDF uploads, text input, eligibility ordering, profile updates and the three-file importer. It needs the pretrained model cached or accessible. No running server or Kaggle download is needed.
+[The end-to-end suite](tests/test_end_to_end.py) uses FastAPI's in-process client and temporary SQLite and FAISS stores. It checks seed and resume counts, the real embedding, vector and graph backends, DOCX and PDF uploads, text input, eligibility ordering and profile updates. It needs the pretrained model cached or accessible. No running server is needed.
 
 ## Limitations
 
@@ -414,7 +387,6 @@ python tests/test_end_to_end.py
 | Slow first request or unexpected matches | Check `/stats` → `backends`. A failed model load can select signed feature hashing. Missing FAISS or NetworkX imports can select NumPy vectors or adjacency dictionaries. After restoring the intended encoder, rebuild in a fresh store. |
 | Unexpected FAISS mode | Inspect `backends.vector_db`. Expect `faiss:IndexFlatIP` below 50,000 jobs and `faiss:IndexIVFPQ` for a fresh build at or above that count. Restart the API after importing. |
 | Missing resume details | The parser has no OCR and reads DOCX paragraphs. Use selectable text, paste the content or correct the profile. The sample PDF can produce a recoverable `startxref` warning. The DOCX provides the same example. |
-| Kaggle download fails | Extract the CSVs manually and point `--data-dir` to their containing folder. |
 | TestClient import fails | The test client needs an HTTP client compatible with the installed Starlette release. Follow its import error for the required package. This dependency is not pinned separately in `requirements.txt`. |
 
 ## Repository structure
@@ -424,7 +396,6 @@ api/main.py                  FastAPI routes and pipeline initialization
 frontend/app/                Next.js page, layout and styles
 data/                        Seed jobs, ontology, resume examples and samples
 scripts/
-  ingest_kaggle_linkedin.py  CSV staging and batch indexing
   ingest_adzuna.py           Live Adzuna API import into the same store
   make_sample_resumes.py     Generates the bundled PDF and DOCX
 src/
@@ -451,6 +422,6 @@ Discuss substantial changes with the maintainers before starting. For a focused 
 
 The [original repository](https://github.com/manireddy11/Job-Recommendation-System) has no project license file in this checkout. No separate license is specified here for the bundled examples.
 
-[Kaggle's dataset metadata](https://www.kaggle.com/api/v1/datasets/view/asaniczka/1-3m-linkedin-jobs-and-skills-2024) lists the optional LinkedIn collection under the [ODC Attribution License](https://opendatacommons.org/licenses/by/1-0/). Credit asaniczka and the dataset source when using that collection and consult its terms before redistribution. The [model card](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) describes the pretrained encoder.
+The [model card](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) describes the pretrained encoder.
 
 Job postings fetched through the Adzuna API are provided by [Adzuna](https://www.adzuna.com). The free tier requires attribution and permits non-commercial use only.
