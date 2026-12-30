@@ -94,7 +94,9 @@ function makeProfileDraft(candidate) {
 export default function HomePage() {
   const [tab, setTab] = useState("upload");
   const [stats, setStats] = useState(null);
+  const [backendConnecting, setBackendConnecting] = useState(true);
   const [error, setError] = useState("");
+  const [matchError, setMatchError] = useState("");
   const [loading, setLoading] = useState(false);
 
   // Upload / Text inputs
@@ -146,6 +148,7 @@ export default function HomePage() {
   }, [skills, profileDraft]);
 
   async function refreshStats() {
+    setBackendConnecting(true);
     try {
       const res = await fetch(`${API_BASE}/stats`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -155,6 +158,8 @@ export default function HomePage() {
       setError(
         `Cannot connect to local FastAPI backend at ${API_BASE}. Start it with: uvicorn api.main:app --reload`
       );
+    } finally {
+      setBackendConnecting(false);
     }
   }
 
@@ -205,6 +210,7 @@ export default function HomePage() {
     if (!selectedFile) return;
     setLoading(true);
     setError("");
+    setMatchError("");
     setStatusMessage(
       `Parsing ${selectedFile.name} locally, storing it in all 3 DBs, then running 3-channel retrieval...`
     );
@@ -229,7 +235,7 @@ export default function HomePage() {
       refreshStats();
       loadResumes();
     } catch (e) {
-      setError(`Upload failed: ${e.message}`);
+      setMatchError(`Upload failed: ${e.message}`);
       setStatusMessage("");
     } finally {
       setLoading(false);
@@ -241,6 +247,7 @@ export default function HomePage() {
     if (!txt) return;
     setLoading(true);
     setError("");
+    setMatchError("");
     setStatusMessage("Parsing pasted resume locally and running 3-channel retrieval...");
     try {
       const res = await fetch(`${API_BASE}/recommend/text`, {
@@ -263,7 +270,7 @@ export default function HomePage() {
       refreshStats();
       loadResumes();
     } catch (e) {
-      setError(`Match failed: ${e.message}`);
+      setMatchError(`Match failed: ${e.message}`);
       setStatusMessage("");
     } finally {
       setLoading(false);
@@ -438,9 +445,16 @@ export default function HomePage() {
         </div>
       )}
 
-      {!stats && !error && (
+      {!stats && !error && backendConnecting && (
         <div className="status-box">
           Connecting to local FastAPI backend at <code>{API_BASE}</code>...
+        </div>
+      )}
+
+      {!stats && !error && !backendConnecting && (
+        <div className="status-box">
+          Not connected to local FastAPI backend at <code>{API_BASE}</code>. Click{" "}
+          <strong>Refresh 3-DB Stats</strong> to retry.
         </div>
       )}
 
@@ -545,6 +559,18 @@ export default function HomePage() {
                   Test: Hard-Rule Ineligible Candidate
                 </button>
               </div>
+              {matchError && (
+                <div className="error-box" role="alert" style={{ marginTop: 12 }}>
+                  <span>{matchError}</span>
+                  <button
+                    className="error-close"
+                    onClick={() => setMatchError("")}
+                    aria-label="Dismiss match error"
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
             </div>
 
             <div>
