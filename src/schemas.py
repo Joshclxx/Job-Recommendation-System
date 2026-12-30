@@ -201,3 +201,19 @@ class RawTextResumeRequest(BaseModel):
     w_x: Optional[float] = None
     w_t: Optional[float] = None
     w_p: Optional[float] = None
+
+
+class AdzunaFetchAndMatchRequest(BaseModel):
+    what: str = Field(..., min_length=1)
+    where: str = ""
+    country: str = "in"
+    results_per_page: int = Field(default=20, ge=1, le=50)
+    candidate_id: Optional[str] = None
+    top_k: int = Field(default=15, ge=1, le=100)
+    include_ineligible: bool = True
+    domain_filter: Optional[str] = None
+    w_e: Optional[float] = None
+    w_s: Optional[float] = None
+    w_x: Optional[float] = None
+    w_t: Optional[float] = None
+    w_p: Optional[float] = None

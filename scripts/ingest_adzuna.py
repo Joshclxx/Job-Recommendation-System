@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import html
 import json
 import os
-import re
 import sys
 import time
 from pathlib import Path
@@ -18,45 +16,26 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 load_dotenv(ROOT / ".env")
 
+from src.adzuna import (  # noqa: E402
+    ADZUNA_URL,
+    map_remote,
+    map_seniority,
+    make_job_id,
+    normalize_adzuna_result,
+    strip_html,
+)
 from src.config import settings  # noqa: E402
 from src.manual_parser import ManualRecruitmentParser  # noqa: E402
 from src.storage_3db import SymmetricThreeDBStore  # noqa: E402
 from src.taxonomy_graph import SkillKnowledgeGraph  # noqa: E402
-from src.tokenizer import tokenize  # noqa: E402
 
-ADZUNA_URL = "https://api.adzuna.com/v1/api/jobs/{country}/search/{page}"
 RAW_CACHE = ROOT / "data" / "adzuna_raw"
 
-
-def _strip_html(raw: str) -> str:
-    text = html.unescape(re.sub(r"<[^>]+>", " ", raw or ""))
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def _job_id(adzuna_id: Any) -> str:
-    return "ADZ_" + hashlib.md5(str(adzuna_id).encode("utf-8")).hexdigest()[:12].upper()
-
-
-def _map_seniority(title: str, contract: str) -> tuple[int, str]:
-    text = f"{title} {contract}".lower()
-    if any(k in text for k in ["director", "executive", "vp", "principal"]):
-        return 5, "Principal / Director"
-    if any(k in text for k in ["staff", "lead", "manager", "architect"]):
-        return 4, "Staff / Lead"
-    if any(k in text for k in ["senior", "sr.", "mid-senior"]):
-        return 3, "Senior / Mid-Senior"
-    if any(k in text for k in ["associate", "mid"]):
-        return 2, "Mid / Associate"
-    return 1, "Entry / Junior"
-
-
-def _map_remote(description: str) -> str:
-    t = description.lower()
-    if "remote" in t or "work from home" in t:
-        return "Remote"
-    if "hybrid" in t:
-        return "Hybrid"
-    return "Onsite"
+# Preserve private aliases for backwards compatibility with any callers.
+_strip_html = strip_html
+_job_id = make_job_id
+_map_seniority = map_seniority
+_map_remote = map_remote
 
 
 def _fetch_page(app_id: str, app_key: str, country: str, page: int, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -112,45 +91,10 @@ def ingest(country: str, what: str, where: str, pages: int, max_calls: int) -> N
         results = data.get("results", [])
         if not results:
             break
-        page_batch: List[Dict[str, Any]] = []
-        for r in results:
-            title = (r.get("title") or "Untitled Role").strip()
-            company = (r.get("company") or {}).get("display_name") or "Unknown Company"
-            location = (r.get("location") or {}).get("display_name") or country.upper()
-            desc = _strip_html(r.get("description") or "")[:4000]
-            contract = " ".join(x for x in [r.get("contract_time"), r.get("contract_type")] if x)
-            combined = f"{title} — {company}\nLocation: {location}\n{contract}\n{desc}"
-            if r.get("salary_min") and r.get("salary_max"):
-                combined += f"\nSalary: {r['salary_min']} - {r['salary_max']}"
-            canon_ids, _ = skill_graph.extract_canonical_skills_with_surface(desc[:2000])
-            core_ids = sorted(canon_ids)
-            parsed_hc = parser.parse_job(combined).hard_constraints
-            sen_lvl, sen_lbl = _map_seniority(title, contract)
-            page_batch.append(
-                {
-                    "job_id": _job_id(r.get("id")),
-                    "domain": parser._infer_domain(core_ids),
-                    "sub_track": f"adzuna_{country}",
-                    "company": company,
-                    "title": title,
-                    "seniority_level": sen_lvl,
-                    "seniority_label": sen_lbl,
-                    "location": location,
-                    "remote_policy": _map_remote(desc),
-                    "hard_constraints": {
-                        "min_years_experience": parsed_hc.min_years_experience,
-                        "required_work_auth": parsed_hc.required_work_auth,
-                        "required_certification": parsed_hc.required_certification,
-                        "required_phd": parsed_hc.required_phd,
-                    },
-                    "core_skill_ids": core_ids,
-                    "preferred_skill_ids": [],
-                    "surface_core_skills": [skill_graph.ontology[i]["canonical_name"] for i in core_ids][:20],
-                    "surface_preferred_skills": [],
-                    "tokens": tokenize(combined, max_tokens=256),
-                    "jd_text": combined[:4500],
-                }
-            )
+        page_batch: List[Dict[str, Any]] = [
+            normalize_adzuna_result(r, country=country, skill_graph=skill_graph, parser=parser)
+            for r in results
+        ]
         store.bulk_ingest_jobs(page_batch, rebuild_vectors=True, persist_vectors=False)
         total += len(page_batch)
         print(f"page {page}: ingested {len(page_batch)} jobs (total {total}, Adzuna count {data.get('count')})")
