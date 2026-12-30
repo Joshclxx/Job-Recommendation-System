@@ -326,7 +326,11 @@ python scripts/ingest_adzuna.py --country in --what "software engineer" --pages 
 python scripts/ingest_adzuna.py --country in --what "data scientist" --where bengaluru
 ```
 
-Adzuna jobs use the `ADZ_` ID prefix and `sub_track` `adzuna_<country>`, and pass through the same matching pipeline as the bundled jobs. Responses are cached under `data/adzuna_raw/`, so identical re-runs make no API calls, and `--max-calls` keeps a run below the daily quota. The API also exposes a live search proxy at [`/jobs/live`](#api-reference) that queries Adzuna server-side without storing results.
+Adzuna jobs use the `ADZ_` ID prefix and `sub_track` `adzuna_<country>`, and pass through the same matching pipeline as the bundled jobs. Responses are cached under `data/adzuna_raw/`, so identical re-runs make no API calls, and `--max-calls` keeps a run below the daily quota. The API also exposes [`/jobs/live`](#api-reference) and [`/jobs/live/fetch-and-match`](#api-reference) to fetch Adzuna postings after verifying an uploaded resume exists, save them into all three local databases, and match against the resume.
+
+### Optional Blood Browser URL pull
+
+The [Blood Browser module](src/blood_browser.py) uses [`@context-dot-dev/blood-browser`](https://github.com/context-dot-dev/blood-browser) (a lightweight non-Chromium headless browser) to pull public job postings from built-in job board presets or custom URLs after confirming an uploaded resume exists. Pulled postings are normalized with `WEB_` IDs, persisted across SQLite (`jobs` + `job_skills`), FTS5 (`jobs_fts`), and FAISS (`jobs.faiss`), and matched against the resume. Pages gated by anti-bot challenges or login walls are reported as blocked without bypassing checks.
 
 ## API reference
 
@@ -344,7 +348,10 @@ The [route definitions](api/main.py) use the base URL `http://127.0.0.1:8000`. S
 | GET | `/resume/{candidate_id}` | Stored profile including original resume text |
 | GET | `/graph/skills` | Canonical skills with optional `domain` filter |
 | GET | `/graph/skill/{skill_id}` | Synonyms and weighted links in both directions, for example `SWE_GO` |
-| GET | `/jobs/live` | Live Adzuna search proxy. Takes `what`, `where`, `country` (default `in`) and `results_per_page` up to 50; requires the Adzuna keys in `.env`. |
+| GET | `/jobs/live` | Live Adzuna search (requires an uploaded resume and Adzuna keys in `.env`). |
+| POST | `/jobs/live/fetch-and-match` | Verifies resume exists, fetches Adzuna jobs, saves them into all 3 local DBs, and matches against the resume. |
+| GET | `/jobs/browser/sources` | Lists built-in job board presets and Blood Browser runtime availability. |
+| POST | `/jobs/browser/pull-and-match` | Verifies resume exists, pulls jobs from selected presets or custom URLs via Blood Browser, saves into all 3 DBs, and matches against the resume. |
 
 Recommendation controls include `top_k` (API default 15, UI default 12), `include_ineligible` (default `true`) and `domain_filter` (omit or use `all` for every domain). POST routes clamp `top_k` to 1–100 and accept `w_e`, `w_s`, `w_x`, `w_t` and `w_p`. The stored-candidate GET validates the same range and ignores slider weights.
 
