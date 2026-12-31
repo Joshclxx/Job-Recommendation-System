@@ -26,7 +26,7 @@ app = FastAPI(
     title="Local 1.3M-Ready Recruitment AI Engine (Zero Cloud / Zero LLM APIs)",
     description=(
         "Symmetric 3-DB local architecture: SQLite JSON + job_skills inverted index, "
-        "SQLite FTS5 BM25 token DB, FAISS all-MiniLM-L6-v2 embeddings DB, NetworkX skill graph, "
+        "SQLite FTS5 BM25 token DB, FAISS all-MiniLM-L6-v2 embeddings DB, rustworkx skill graph, "
         "and deterministic rules engine."
     ),
     version="2.0.0",

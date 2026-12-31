@@ -444,7 +444,7 @@ class ColdStartPlatformPipeline:
         faiss_map = self.store.search_jobs_faiss(resume_vec, top_k=k_ch)
         faiss_ms = (time.perf_counter() - t_fa0) * 1000.0
 
-        # Channel 3: Knowledge Graph (NetworkX forward expansion -> SQLite job_skills inverted index)
+        # Channel 3: Knowledge Graph (rustworkx forward expansion -> SQLite job_skills inverted index)
         t_gr0 = time.perf_counter()
         expanded_skills = self.skill_graph.expand_candidate_skills_forward(
             parsed.canonical_skill_ids, min_weight=0.40, max_hops=2
@@ -551,6 +551,6 @@ class ColdStartPlatformPipeline:
                 "bm25_db": "sqlite_fts5_bm25",
                 "embeddings_model": self.store.embedder.backend,
                 "vector_db": self.store.job_vector_mode,
-                "skill_graph": "networkx" if self.skill_graph.graph is not None else "adjacency_dict",
+                "skill_graph": "rustworkx" if self.skill_graph.graph is not None else "adjacency_dict",
             },
         }
