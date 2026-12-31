@@ -140,7 +140,7 @@ class ColdStartPlatformPipeline:
         if not resume_dict:
             raise KeyError(f"Candidate not found: {candidate_id}")
         parsed = ParsedResume(**resume_dict)
-        resume_vec = self.store.embedder.encode([self.store._resume_embed_text(resume_dict)])[0]
+        resume_vec = self.store.get_resume_vector(candidate_id, resume_dict)
         receipt = {
             "structured_db": f"sqlite:resumes (cached candidate_id={candidate_id})",
             "tokens_db": "sqlite_fts5:resumes_fts (cached)",
