@@ -824,3 +824,27 @@ class SymmetricThreeDBStore:
             "tokens": json.loads(r["tokens_json"] or "[]"),
             "resume_text": r["resume_text"],
         }
+
+    def get_resume_vector(
+        self, candidate_id: str, resume_dict: Optional[Dict[str, Any]] = None
+    ) -> np.ndarray:
+        """Return the cached resume embedding from FAISS/NumPy, falling back to encoding if needed."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT faiss_int_id FROM resumes WHERE candidate_id = ?",
+                (candidate_id,),
+            ).fetchone()
+        if row and row[0] is not None:
+            fid = int(row[0])
+            if HAS_FAISS and self.resume_faiss_index is not None:
+                try:
+                    return np.asarray(self.resume_faiss_index.reconstruct(fid), dtype=np.float32)
+                except Exception:
+                    pass
+            if self.resume_vecs_fallback is not None and 0 <= fid < len(self.resume_vecs_fallback):
+                return np.asarray(self.resume_vecs_fallback[fid], dtype=np.float32)
+
+        resume = resume_dict or self.get_resume(candidate_id)
+        if not resume:
+            raise KeyError(f"Candidate not found: {candidate_id}")
+        return self.embedder.encode([self._resume_embed_text(resume)])[0]
