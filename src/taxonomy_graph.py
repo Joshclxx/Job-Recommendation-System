@@ -1,6 +1,6 @@
-"""Canonical Skill Taxonomy & Weighted Transferability Knowledge Graph (NetworkX).
+"""Canonical Skill Taxonomy & Weighted Transferability Knowledge Graph (rustworkx).
 
-At 1M+ job scale, we expand a candidate's canonical skills forward through NetworkX
+At 1M+ job scale, we expand a candidate's canonical skills forward through rustworkx
 `transferable_to` edges (<1ms) and query an indexed SQLite `job_skills` inverted table
 instead of iterating over 1M jobs in Python.
 """
@@ -14,11 +14,11 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from src.schemas import TransferableMatch
 
 try:
-    import networkx as nx  # type: ignore
-    HAS_NETWORKX = True
+    import rustworkx as rx  # type: ignore
+    HAS_RUSTWORKX = True
 except ImportError:
-    nx = None
-    HAS_NETWORKX = False
+    rx = None
+    HAS_RUSTWORKX = False
 
 
 def _norm(text: str) -> str:
@@ -32,11 +32,23 @@ class SkillKnowledgeGraph:
         self.id_to_name: Dict[str, str] = {}
         self.adj: Dict[str, Dict[str, float]] = {}
         self.rev_adj: Dict[str, Dict[str, float]] = {}
-        self.graph = nx.DiGraph() if HAS_NETWORKX else None
+        self.node_indices: Dict[str, int] = {}
+        self.graph = rx.PyDiGraph() if HAS_RUSTWORKX else None
 
         self._build()
         if esco_csv_path and Path(esco_csv_path).exists():
             self.load_esco_csv_overlay(Path(esco_csv_path))
+
+    def _ensure_graph_node(self, cid: str, data: Optional[Dict[str, Any]] = None) -> int:
+        assert self.graph is not None
+        if cid in self.node_indices:
+            idx = self.node_indices[cid]
+            if data:
+                self.graph[idx] = data
+            return idx
+        idx = self.graph.add_node(data or {"canonical_id": cid})
+        self.node_indices[cid] = idx
+        return idx
 
     def _build(self) -> None:
         for cid, node in self.ontology.items():
@@ -46,12 +58,15 @@ class SkillKnowledgeGraph:
             self.rev_adj.setdefault(cid, {})
 
             if self.graph is not None:
-                self.graph.add_node(
+                self._ensure_graph_node(
                     cid,
-                    canonical_name=cname,
-                    domain=node.get("domain", "general"),
-                    synonyms=node.get("synonyms", []),
-                    esco_uri=node.get("esco_uri") or f"http://data.europa.eu/esco/skill/{cid.lower()}",
+                    {
+                        "canonical_id": cid,
+                        "canonical_name": cname,
+                        "domain": node.get("domain", "general"),
+                        "synonyms": node.get("synonyms", []),
+                        "esco_uri": node.get("esco_uri") or f"http://data.europa.eu/esco/skill/{cid.lower()}",
+                    },
                 )
 
             for phrase in [cid, cname] + list(node.get("synonyms", [])):
@@ -65,7 +80,9 @@ class SkillKnowledgeGraph:
                 self.adj[cid][tgt] = w
                 self.rev_adj.setdefault(tgt, {})[cid] = w
                 if self.graph is not None:
-                    self.graph.add_edge(cid, tgt, weight=w, relation="transferable_to")
+                    src_idx = self._ensure_graph_node(cid)
+                    tgt_idx = self._ensure_graph_node(tgt)
+                    self.graph.add_edge(src_idx, tgt_idx, {"weight": w, "relation": "transferable_to"})
 
     def load_esco_csv_overlay(self, esco_csv_path: Path) -> int:
         added = 0
@@ -76,8 +93,8 @@ class SkillKnowledgeGraph:
                 if pref in self.synonym_to_id:
                     cid = self.synonym_to_id[pref]
                     self.ontology[cid]["esco_uri"] = uri
-                    if self.graph is not None:
-                        self.graph.nodes[cid]["esco_uri"] = uri
+                    if self.graph is not None and cid in self.node_indices:
+                        self.graph[self.node_indices[cid]]["esco_uri"] = uri
                     for alt in (row.get("altLabels") or "").splitlines():
                         k = _norm(alt)
                         if k and k not in self.synonym_to_id:
@@ -223,5 +240,5 @@ class SkillKnowledgeGraph:
                 {"skill_id": s, "canonical_name": self.id_to_name.get(s, s), "weight": w}
                 for s, w in sorted(self.rev_adj.get(skill_id, {}).items(), key=lambda x: -x[1])
             ],
-            "backend": "networkx" if self.graph is not None else "adjacency_dict",
+            "backend": "rustworkx" if self.graph is not None else "adjacency_dict",
         }
