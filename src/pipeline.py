@@ -441,7 +441,21 @@ class ColdStartPlatformPipeline:
 
         # Channel 2: Context-based semantic retrieval (FAISS all-MiniLM-L6-v2)
         t_fa0 = time.perf_counter()
-        faiss_map = self.store.search_jobs_faiss(resume_vec, top_k=k_ch)
+        active_domain = domain_filter if domain_filter and domain_filter != "all" else None
+        faiss_k = k_ch * 4 if active_domain else k_ch
+        faiss_map = self.store.search_jobs_faiss(resume_vec, top_k=faiss_k)
+        if active_domain and faiss_map:
+            fids = list(faiss_map.keys())
+            placeholders = ",".join(["?"] * len(fids))
+            with self.store._connect() as conn:
+                allowed = {
+                    r[0]
+                    for r in conn.execute(
+                        f"SELECT job_id FROM jobs WHERE domain = ? AND job_id IN ({placeholders})",
+                        [active_domain] + fids,
+                    ).fetchall()
+                }
+            faiss_map = {jid: sc for jid, sc in faiss_map.items() if jid in allowed}
         faiss_ms = (time.perf_counter() - t_fa0) * 1000.0
 
         # Channel 3: Knowledge Graph (NetworkX forward expansion -> SQLite job_skills inverted index)
@@ -449,7 +463,7 @@ class ColdStartPlatformPipeline:
         expanded_skills = self.skill_graph.expand_candidate_skills_forward(
             parsed.canonical_skill_ids, min_weight=0.40, max_hops=2
         )
-        graph_map = self.store.search_jobs_graph_sql(expanded_skills, top_k=k_ch, domain=domain_filter)
+        graph_map = self.store.search_jobs_graph_sql(expanded_skills, top_k=k_ch, domain=active_domain)
         graph_sql_ms = (time.perf_counter() - t_gr0) * 1000.0
 
         # RRF Fusion -> hydrate ONLY Top ~100 shortlisted jobs from SQLite
@@ -460,10 +474,10 @@ class ColdStartPlatformPipeline:
         ]
         hydrated_jobs = self.store.fetch_jobs_by_ids(shortlist_ids)
 
-        # Respect domain_filter cleanly on FAISS hits as well
-        if domain_filter and domain_filter != "all":
+        # Safety check in case any non-matching domain remains
+        if active_domain:
             hydrated_jobs = {
-                jid: j for jid, j in hydrated_jobs.items() if j.get("domain") == domain_filter
+                jid: j for jid, j in hydrated_jobs.items() if j.get("domain") == active_domain
             }
 
         ev_map = {e.canonical_id: e for e in parsed.evidence_spans if e.canonical_id}
