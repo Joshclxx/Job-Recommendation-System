@@ -15,7 +15,7 @@ Find jobs from a resume and see why each one ranks where it does.
 [![BM25](https://img.shields.io/badge/BM25-Lexical_Retrieval-orange)](https://en.wikipedia.org/wiki/Okapi_BM25)
 [![FAISS](https://img.shields.io/badge/FAISS-Vector_Search-5C2D91)](https://github.com/facebookresearch/faiss)
 [![Sentence Transformers](https://img.shields.io/badge/Sentence--Transformers-Embeddings-00A67E)](https://sbert.net)
-[![NetworkX](https://img.shields.io/badge/NetworkX-Knowledge_Graph-3776AB)](https://networkx.org)<br>
+[![rustworkx](https://img.shields.io/badge/rustworkx-Knowledge_Graph-3776AB)](https://www.rustworkx.org)<br>
 [![PyPDF](https://img.shields.io/badge/PyPDF-PDF_Processing-red)](https://pypdf.readthedocs.io)
 [![python-docx](https://img.shields.io/badge/python--docx-DOCX_Processing-185ABD)](https://python-docx.readthedocs.io)
 [![Hugging Face](https://img.shields.io/badge/Hugging_Face-Models-FFD21E?logo=huggingface&logoColor=black)](https://huggingface.co)
@@ -92,7 +92,7 @@ bash run_local.sh
 ### Check the first run
 
 1. Open [backend statistics](http://127.0.0.1:8000/stats). The first request that needs the pipeline loads the embedding model, creates local storage, and seeds empty tables. Allow time for the initial indexing.
-2. On a fresh setup, check for 150 jobs in each of the three representations and 114 ontology skills. The expected backends include `sentence_transformers:sentence-transformers/all-MiniLM-L6-v2`, `faiss:IndexFlatIP` and `networkx`.
+2. On a fresh setup, check for 150 jobs in each of the three representations and 114 ontology skills. The expected backends include `sentence_transformers:sentence-transformers/all-MiniLM-L6-v2`, `faiss:IndexFlatIP` and `rustworkx`.
 3. Open the [web app](http://127.0.0.1:3000) or explore the [interactive API docs](http://127.0.0.1:8000/docs).
 
 The model loader checks the local cache first, then attempts to download [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) from Hugging Face. With dependencies and weights cached, matching can run offline. Check [fallback behavior](#troubleshooting) if the model cannot load.
@@ -154,7 +154,7 @@ flowchart TD
 | Text extraction | [pypdf](https://pypdf.readthedocs.io), [python-docx](https://python-docx.readthedocs.io), regular expressions and a skill dictionary |
 | Records and keyword search | [SQLite](https://sqlite.org) with write-ahead logging, indexed skill tables and [FTS5](https://sqlite.org/fts5.html) |
 | Semantic search | [Sentence Transformers](https://sbert.net), NumPy and [FAISS](https://github.com/facebookresearch/faiss) |
-| Skill relationships | [NetworkX](https://networkx.org) directed graph and weighted adjacency maps built from the [ontology](data/skill_ontology.json) |
+| Skill relationships | [rustworkx](https://www.rustworkx.org) directed graph and weighted adjacency maps built from the [ontology](data/skill_ontology.json) |
 | Verification | FastAPI `TestClient`, temporary stores and generated document fixtures |
 
 See the [original Obsidian project map](jrs_obsidian_graph_view.png) for a larger overview and the [skill graph diagrams](knowledge-graph.md) for individual transfer links.
@@ -391,7 +391,7 @@ python tests/test_end_to_end.py
 | --- | --- |
 | Cannot connect to FastAPI | Start the backend with the [manual commands](#check-the-first-run), wait for `/stats`, then select **Refresh 3-DB Stats**. Verify `NEXT_PUBLIC_API_URL`. |
 | Port in use | Stop the conflicting service. For a different API port, change Uvicorn's `--port` and set the frontend URL accordingly. The UI port is set in [package.json](frontend/package.json). |
-| Slow first request or unexpected matches | Check `/stats` → `backends`. A failed model load can select signed feature hashing. Missing FAISS or NetworkX imports can select NumPy vectors or adjacency dictionaries. After restoring the intended encoder, rebuild in a fresh store. |
+| Slow first request or unexpected matches | Check `/stats` → `backends`. A failed model load can select signed feature hashing. Missing FAISS or rustworkx imports can select NumPy vectors or adjacency dictionaries. After restoring the intended encoder, rebuild in a fresh store. |
 | Unexpected FAISS mode | Inspect `backends.vector_db`. Expect `faiss:IndexFlatIP` below 50,000 jobs and `faiss:IndexIVFPQ` for a fresh build at or above that count. Restart the API after importing. |
 | Missing resume details | The parser has no OCR and reads DOCX paragraphs. Use selectable text, paste the content or correct the profile. The sample PDF can produce a recoverable `startxref` warning. The DOCX provides the same example. |
 | TestClient import fails | The test client needs an HTTP client compatible with the installed Starlette release. Follow its import error for the required package. This dependency is not pinned separately in `requirements.txt`. |

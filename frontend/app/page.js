@@ -563,7 +563,7 @@ export default function HomePage() {
           <h1>Local Recruitment AI Platform</h1>
           <p className="subtitle">
             100% Local • Zero Cloud • Zero LLM APIs • Symmetric 3-DB (SQLite JSON + FTS5 BM25 + FAISS
-            all-MiniLM-L6-v2) + NetworkX Skill Graph
+            all-MiniLM-L6-v2) + rustworkx Skill Graph
           </p>
         </div>
         <button className="btn" onClick={refreshStats}>
@@ -1182,7 +1182,7 @@ export default function HomePage() {
 
       {tab === "graph" && (
         <div className="panel">
-          <h3 style={{ marginTop: 0 }}>Canonical Skill Knowledge Graph (NetworkX / ESCO-Aligned)</h3>
+          <h3 style={{ marginTop: 0 }}>Canonical Skill Knowledge Graph (rustworkx / ESCO-Aligned)</h3>
           <select
             value={selectedSkill}
             onChange={(e) => setSelectedSkill(e.target.value)}
