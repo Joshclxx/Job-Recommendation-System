@@ -96,7 +96,7 @@ def run_all_tests() -> None:
         api_main._pipeline = pipe
         client = TestClient(api_main.app)
 
-        print("1. Verifying 3-DB seed & real FAISS/sentence-transformers/NetworkX backends...")
+        print("1. Verifying 3-DB seed & real FAISS/sentence-transformers/rustworkx backends...")
         r_stats = client.get("/stats")
         assert r_stats.status_code == 200
         stats = r_stats.json()
@@ -106,7 +106,7 @@ def run_all_tests() -> None:
         backends = stats["backends"]
         assert backends["embeddings_model"].startswith("sentence_transformers:"), backends
         assert backends["vector_db"].startswith("faiss:Index"), backends
-        assert backends["skill_graph"] == "networkx", backends
+        assert backends["skill_graph"] == "rustworkx", backends
         print(f"   OK: 3-DB counts={counts}")
         print(f"   OK: real backends={backends}")
 
