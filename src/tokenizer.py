@@ -54,6 +54,6 @@ def build_fts5_or_query(tokens: List[str], max_terms: int = 40) -> str:
     safe_terms: List[str] = []
     for t in top_terms:
         cleaned = re.sub(r'["*\'^()]', "", t).strip()
-        if cleaned and len(cleaned) >= 2:
+        if cleaned and (len(cleaned) >= 2 or cleaned in {"c", "r"}):
             safe_terms.append(f'"{cleaned}"')
     return " OR ".join(safe_terms)
